@@ -11,8 +11,14 @@ build/
 
 # Virtual environments
 .venv/
+.venv311/
 venv/
 env/
+
+# Local runtime artifacts
+.coverage
+agri_research.db
+.pytest_cache/
 
 # Environment files (never commit real credentials)
 .env

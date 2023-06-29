@@ -10,7 +10,12 @@ from src.preprocessing.feature_engineer import (
     build_features,
 )
 from src.preprocessing.normalizer import FeatureNormalizer, TARGET_COLUMN
-from src.preprocessing.pipeline import run_preprocessing
+
+
+def run_preprocessing(*args, **kwargs):
+    from src.preprocessing.pipeline import run_preprocessing as _run_preprocessing
+
+    return _run_preprocessing(*args, **kwargs)
 
 __all__ = [
     "DataCleaner",

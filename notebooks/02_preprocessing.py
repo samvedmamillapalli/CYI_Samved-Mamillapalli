@@ -1,109 +1,119 @@
 # Notebook 02 — Preprocessing & Feature Engineering
-# Run after 01_data_exploration.py confirms data quality.
 
 # %% [markdown]
-# # 02 — Preprocessing & Feature Engineering
+# # 02 — Preprocessing and Feature Engineering (Methodology-Aligned)
 #
-# Applies the full preprocessing pipeline:
-#   1. Cleaning (clip bounds, fill gaps)
-#   2. Feature engineering (GDD, rolling aggregates, SMI, lag features)
-#   3. Normalization (StandardScaler + OneHotEncoder)
-#   4. Train/test split
+# **Purpose**
+# - Run the repository's canonical preprocessing pipeline exactly as implemented.
+# - Validate engineering outputs against the methodology (GDD, SMI, rolling/lag features, irrigation/fertilizer terms).
 #
-# Outputs saved to `data/processed/`.
+# **Inputs**
+# - Preferred: raw CSVs in configured raw directories.
+# - Fallback: deterministic demo raw inputs when `DEMO_MODE=true`.
+#
+# **Outputs / Artifacts**
+# - `data/processed/X_train.csv`
+# - `data/processed/X_test.csv`
+# - `data/processed/y_train.csv`
+# - `data/processed/y_test.csv`
+# - `models/artifacts/normalizer.pkl`
 
-# %% [code]
+# %%
+from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import matplotlib
+matplotlib.use("Agg")
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from pathlib import Path
 
-from src.preprocessing.cleaner import weather_cleaner, soil_cleaner, crop_cleaner
-from src.preprocessing.feature_engineer import (
-    compute_gdd,
-    add_rolling_weather_features,
-    compute_soil_moisture_index,
-    flag_irrigation,
-    compute_fertilizer_efficiency,
+from config import settings
+from src.preprocessing.pipeline import load_raw_inputs_or_demo, run_preprocessing
+
+sns.set_theme(style="whitegrid", palette="muted")
+Path("reports/figures").mkdir(parents=True, exist_ok=True)
+
+# %%
+# Load raw inputs (or deterministic demo fallback)
+weather_df, soil_df, crop_df = load_raw_inputs_or_demo()
+
+print(f"Raw weather shape: {weather_df.shape}")
+print(f"Raw soil shape:    {soil_df.shape}")
+print(f"Raw crop shape:    {crop_df.shape}")
+
+# %%
+# Run canonical preprocessing pipeline
+X_train, X_test, y_train, y_test = run_preprocessing(
+    weather_df=weather_df,
+    soil_df=soil_df,
+    crop_df=crop_df,
+    test_size=0.20,
+    random_state=42,
 )
-from src.preprocessing.normalizer import FeatureNormalizer
 
-# ---- Load raw consolidated data ---------------------------------- #
-weather_df = pd.read_csv("data/raw/weather/noaa_2010-01-01_2023-08-31.csv",
-                          parse_dates=["timestamp"])
-soil_df    = pd.read_csv("data/raw/soil/soil_consolidated.csv",
-                          parse_dates=["timestamp"])
-crop_df    = pd.read_csv("data/raw/crop_performance/crop_records_consolidated.csv")
+print("\nProcessed output shapes:")
+print(f"  X_train: {X_train.shape}")
+print(f"  X_test:  {X_test.shape}")
+print(f"  y_train: {len(y_train)}")
+print(f"  y_test:  {len(y_test)}")
 
-# %% [code]
-# ---- Step 1: Clean ------------------------------------------------ #
-weather_clean = weather_cleaner.clean(weather_df, "weather")
-soil_clean    = soil_cleaner.clean(soil_df,       "soil")
-crop_clean    = crop_cleaner.clean(crop_df,        "crop")
+# %%
+# Verify expected output artifacts exist
+processed_dir = Path(settings.PROCESSED_DATA_DIR)
+expected = ["X_train.csv", "X_test.csv", "y_train.csv", "y_test.csv"]
+for name in expected:
+    path = processed_dir / name
+    print(f"{name:<12} exists={path.exists()}  path={path}")
 
-print(f"After cleaning:")
-print(f"  Weather: {len(weather_df)} → {len(weather_clean)}")
-print(f"  Soil:    {len(soil_df)} → {len(soil_clean)}")
-print(f"  Crop:    {len(crop_df)} → {len(crop_clean)}")
+normalizer_path = Path(settings.MODEL_ARTIFACTS_DIR) / "normalizer.pkl"
+print(f"normalizer.pkl exists={normalizer_path.exists()}  path={normalizer_path}")
 
-# %% [code]
-# ---- Step 2: Feature Engineering --------------------------------- #
+# %%
+# Feature sanity checks against methodology claims
+required_feature_signals = [
+    "num__gdd",
+    "num__cumulative_gdd",
+    "num__soil_moisture_index",
+    "num__fertilizer_efficiency",
+    "num__is_irrigated",
+]
 
-# Weather rolling features
-weather_fe = add_rolling_weather_features(weather_clean, windows=[7, 14, 30])
-print(f"Weather features added: {weather_fe.shape[1]} columns")
+present = [c for c in required_feature_signals if c in X_train.columns]
+missing = [c for c in required_feature_signals if c not in X_train.columns]
 
-# Soil moisture index
-if "moisture_pct" in soil_clean.columns:
-    soil_clean["soil_moisture_index"] = compute_soil_moisture_index(soil_clean)
-    print(f"SMI range: [{soil_clean['soil_moisture_index'].min():.2f}, "
-          f"{soil_clean['soil_moisture_index'].max():.2f}]")
+print("\nExpected engineered feature signals present:")
+print(present)
+print("Missing (may be absent if source columns unavailable in current run):")
+print(missing)
 
-# Crop features
-if "irrigation_method" in crop_clean.columns:
-    crop_clean["is_irrigated"] = flag_irrigation(crop_clean)
-    print(f"Irrigated fraction: {crop_clean['is_irrigated'].mean():.1%}")
+# %%
+# Null-rate check on normalized feature matrix
+null_rate = X_train.isnull().mean().sort_values(ascending=False)
+print("\nTop 10 null rates in X_train (post-pipeline):")
+print((null_rate.head(10) * 100).round(2).to_string())
 
-if all(c in crop_clean.columns for c in ["yield_kg_per_ha", "fertilizer_kg_per_ha"]):
-    crop_clean["fertilizer_efficiency"] = compute_fertilizer_efficiency(crop_clean)
+# %%
+# Target distribution and split diagnostics
+fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
-# %% [code]
-# ---- Step 3: Inspect engineered features ------------------------- #
-# TODO: replace with merged DataFrame once join is implemented
-feature_preview = crop_clean.describe()
-print(feature_preview)
+sns.histplot(y_train, bins=25, ax=axes[0], color="steelblue")
+axes[0].set_title("Training Target Distribution")
+axes[0].set_xlabel("Yield (kg/ha)")
 
-# %% [code]
-# ---- Step 4: Normalize & split ----------------------------------- #
-# TODO: replace crop_clean with the merged feature DataFrame
-from sklearn.model_selection import train_test_split
+sns.histplot(y_test, bins=25, ax=axes[1], color="darkorange")
+axes[1].set_title("Test Target Distribution")
+axes[1].set_xlabel("Yield (kg/ha)")
 
-TARGET = "yield_kg_per_ha"
-if TARGET in crop_clean.columns:
-    X = crop_clean.drop(columns=[TARGET])
-    y = crop_clean[TARGET]
+plt.tight_layout()
+plt.savefig("reports/figures/02_target_distribution.png", dpi=150, bbox_inches="tight")
+plt.close()
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.20, random_state=42
-    )
-
-    normalizer = FeatureNormalizer()
-    X_train_norm = pd.DataFrame(
-        normalizer.fit_transform(X_train),
-        columns=normalizer.feature_names_out,
-    )
-    X_test_norm = pd.DataFrame(
-        normalizer.transform(X_test),
-        columns=normalizer.feature_names_out,
-    )
-
-    print(f"Train: {X_train_norm.shape} | Test: {X_test_norm.shape}")
-
-    # Save
-    Path("data/processed").mkdir(parents=True, exist_ok=True)
-    X_train_norm.to_csv("data/processed/X_train.csv", index=False)
-    X_test_norm.to_csv("data/processed/X_test.csv",  index=False)
-    y_train.to_csv("data/processed/y_train.csv", index=False)
-    y_test.to_csv("data/processed/y_test.csv",  index=False)
-    print("Processed data saved to data/processed/")
+# %% [markdown]
+# ## Reproducibility Notes
+# - This notebook intentionally delegates all transformation logic to `src.preprocessing.pipeline.run_preprocessing` to avoid notebook-code drift.
+# - If real raw data is unavailable, deterministic demo data is used and outputs are clearly non-final.

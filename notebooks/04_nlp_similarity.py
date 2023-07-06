@@ -1,109 +1,117 @@
-# Notebook 04 — NLP & Similarity Search
-# Builds a FAISS index from research reports and demos semantic queries.
+# Notebook 04 — NLP Embeddings & Similarity Search
 
 # %% [markdown]
-# # 04 — NLP Embedding & Similarity Search
+# # 04 — NLP Embedding and Similarity Search (FAISS)
 #
-# Demonstrates the semantic similarity pipeline used to retrieve
-# relevant prior research from 1,500+ agricultural datasets and reports:
+# **Purpose**
+# - Reproduce the semantic retrieval pipeline used in the research stack.
+# - Build/query a FAISS index over research-report text chunks.
 #
-#   1. Parse raw `.txt` / `.pdf` reports into sliding-window chunks
-#   2. Generate `all-MiniLM-L6-v2` (384-dim) embeddings per chunk
-#   3. Build a FAISS `IndexFlatIP` index (cosine similarity via L2 norm)
-#   4. Run example queries and inspect top-K results
+# **Inputs**
+# - Preferred corpus: `data/external/research_reports` (`.txt`/`.md`).
+# - Fallback corpus: `docs/` and `reports/paper/` when the preferred corpus is empty.
+#
+# **Outputs / Artifacts**
+# - `data/processed/faiss_index.bin`
+# - `data/processed/faiss_index.meta.json`
+# - `reports/figures/04_similarity_scores.png`
 
-# %% [code]
-import json
+# %%
 from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import pandas as pd
+import seaborn as sns
 
 from src.nlp.report_parser import PlainTextReportParser
-from src.nlp.embeddings    import EmbeddingGenerator
 from src.nlp.similarity_search import FAISSIndexBuilder, SimilaritySearcher
 
-REPORT_DIR = Path("data/external/research_reports")
-INDEX_DIR  = Path(str(__import__("config").settings.FAISS_INDEX_PATH))
+sns.set_theme(style="whitegrid", palette="muted")
+Path("reports/figures").mkdir(parents=True, exist_ok=True)
 
-REPORT_DIR.mkdir(parents=True, exist_ok=True)
-INDEX_DIR.mkdir(parents=True, exist_ok=True)
+report_dir = Path("data/external/research_reports")
+output_dir = Path("data/processed")
+report_dir.mkdir(parents=True, exist_ok=True)
+output_dir.mkdir(parents=True, exist_ok=True)
 
-# %% [markdown]
-# ## Step 1 — Parse reports into chunks
-#
-# Each `.txt` file in `data/external/research_reports/` is chunked
-# with an 800-character window and 150-character overlap.
-
-# %% [code]
+# %%
+# Parse corpus with deterministic fallback when external corpus is empty
 parser = PlainTextReportParser(chunk_size=800, chunk_overlap=150)
-chunks = parser.parse_directory(REPORT_DIR)
-print(f"Parsed {len(chunks)} chunks from {len(set(c.doc_id for c in chunks))} documents")
+chunks = parser.parse_directory(report_dir)
 
-# Preview first chunk
-if chunks:
-    c0 = chunks[0]
-    print(f"\nDoc: {c0.doc_id}  Chunk: {c0.chunk_id}")
-    print(f"Metadata: {c0.metadata}")
-    print(f"Text[:200]: {c0.text[:200]}")
+if not chunks:
+    fallback_chunks = []
+    for fallback_dir in (Path("docs"), Path("reports/paper")):
+        if fallback_dir.exists():
+            fallback_chunks.extend(parser.parse_directory(fallback_dir))
+    chunks = fallback_chunks
 
-# %% [markdown]
-# ## Step 2 — Generate embeddings
-#
-# Uses `sentence-transformers/all-MiniLM-L6-v2`.  
-# Embeddings are L2-normalized so `IndexFlatIP` gives cosine similarity.
+if not chunks:
+    raise RuntimeError(
+        "No text corpus found for indexing. Add .txt/.md files to data/external/research_reports or docs/reports/paper."
+    )
 
-# %% [code]
-generator = EmbeddingGenerator()
-print(f"Embedding model: {generator.model_name}  dim={generator.embedding_dim}")
+doc_count = len({c.doc_id for c in chunks})
+print(f"Parsed {len(chunks)} chunks from {doc_count} documents")
+print("First chunk preview:")
+print(f"  doc_id={chunks[0].doc_id}  chunk_id={chunks[0].chunk_id}")
+print(f"  text[:180]={chunks[0].text[:180]!r}")
 
-embeddings = generator.embed_chunks(chunks)
-print(f"Embeddings shape: {embeddings.shape}  dtype: {embeddings.dtype}")
-
-# %% [markdown]
-# ## Step 3 — Build and save FAISS index
-
-# %% [code]
+# %%
+# Build and save FAISS index (uses sentence-transformers or deterministic fallback)
 builder = FAISSIndexBuilder()
-index   = builder.build(embeddings, chunks)
-builder.save(index, chunks, INDEX_DIR)
-print(f"Index saved to {INDEX_DIR}")
+builder.build(chunks)
+builder.save(output_dir)
+print(f"Saved FAISS index artifacts to {output_dir}")
 
-# %% [markdown]
-# ## Step 4 — Run example queries
+# %%
+# Load searcher and run representative retrieval queries
+searcher = SimilaritySearcher.load(output_dir)
 
-# %% [code]
-searcher = SimilaritySearcher()
-searcher.load(INDEX_DIR)
-
-EXAMPLE_QUERIES = [
-    "effect of soil moisture on corn yield in Midwest",
+queries = [
+    "effect of soil moisture on corn yield in midwestern states",
     "machine learning models for crop yield prediction",
     "drought stress impact on soybean growth",
-    "nitrogen fertilizer efficiency in wheat cultivation",
-    "random forest regression for agricultural forecasting",
+    "fertilizer efficiency and nitrogen management in wheat",
+    "random forest and xgboost for agricultural forecasting",
 ]
 
-for query in EXAMPLE_QUERIES:
-    print(f"\nQuery: {query!r}")
-    results = searcher.search(query, top_k=3)
-    for rank, r in enumerate(results, 1):
-        print(f"  [{rank}] score={r['score']:.4f}  doc={r['doc_id']}  "
-              f"chunk={r['chunk_id']}")
-        print(f"       {r['text'][:120].strip()} ...")
+records = []
+for query in queries:
+    results = searcher.search(query, top_k=5)
+    print(f"\nQuery: {query}")
+    for rank, r in enumerate(results, start=1):
+        print(f"  [{rank}] score={r['score']:.4f} doc={r.get('doc_id')} chunk={r.get('chunk_id')}")
+        print(f"      {str(r.get('text', ''))[:120].strip()} ...")
+        records.append({"query": query, "rank": rank, **r})
 
-# %% [code]
-# ---- Distribution of similarity scores -------------------------- #
-import matplotlib.pyplot as plt
-import numpy as np
+retrieval_df = pd.DataFrame(records)
+print("\nRetrieval sample table:")
+print(retrieval_df[["query", "rank", "score", "doc_id", "chunk_id"]].head(10).to_string(index=False))
 
-query = "crop yield prediction using machine learning"
-results_all = searcher.search(query, top_k=50)
-scores = [r["score"] for r in results_all]
+# %%
+# Score distribution figure
+score_query = "crop yield prediction using machine learning"
+score_results = searcher.search(score_query, top_k=50)
+scores = [r["score"] for r in score_results]
 
 plt.figure(figsize=(8, 4))
 plt.hist(scores, bins=20, color="steelblue", edgecolor="white")
-plt.title(f"Similarity Score Distribution\nQuery: {query!r}")
-plt.xlabel("Cosine Similarity Score")
+plt.title(f"Similarity Score Distribution\nQuery: {score_query}")
+plt.xlabel("Similarity Score (cosine via inner product)")
 plt.ylabel("Count")
 plt.tight_layout()
-plt.savefig("reports/figures/04_similarity_scores.png", dpi=150)
-plt.show()
+plt.savefig("reports/figures/04_similarity_scores.png", dpi=150, bbox_inches="tight")
+plt.close()
+
+# %% [markdown]
+# ## Reproducibility Notes
+# - Retrieval quality metrics requiring labeled relevance sets (e.g., MRR@K/NDCG@K) are not fabricated here; add them only when ground-truth labels are available.
+# - This notebook is environment-safe: if sentence-transformers cannot initialize, repository fallback embeddings keep the workflow runnable.

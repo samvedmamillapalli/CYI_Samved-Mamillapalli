@@ -1,152 +1,209 @@
 # Notebook 05 — Results Analysis & Paper Figures
-# Final synthesis: model results, scenario comparisons, publication-ready figures.
 
 # %% [markdown]
-# # 05 — Results Analysis & Paper Figures
+# # 05 — Results Analysis and Paper Figures
 #
-# Produces all results, tables, and figures for the research paper:
+# **Purpose**
+# - Assemble notebook-friendly tables and figures tied to report sections.
+# - Avoid fabricated "final paper" values; compute only from available run artifacts.
 #
-#   - Summary statistics of the dataset (1,500+ agricultural datasets)
-#   - Final model comparison (25% improvement over baseline claim)
-#   - Scenario analysis (rainfed vs. irrigated, by crop type)
-#   - Publication-ready figures saved to `reports/figures/`
+# **Inputs**
+# - `reports/model_comparison.csv` and `reports/cross_validation_results.csv` (from Notebook 03)
+# - Raw crop/weather/soil inputs (real or demo fallback)
+# - Model artifacts under `models/artifacts/`
 #
-# **Prerequisites:** Notebooks 01–03 must be run first.
+# **Outputs / Artifacts**
+# - `reports/dataset_summary.csv`
+# - `reports/results_summary_for_paper.csv`
+# - `reports/figures/05_rmse_comparison.png`
+# - `reports/figures/05_yield_by_scenario.png`
+# - `reports/figures/05_xgboost_feature_importance.png`
+# - `reports/figures/05_predicted_vs_actual.png`
 
-# %% [code]
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.ticker as mticker
-import seaborn as sns
+# %%
 from pathlib import Path
+import sys
 
-sns.set_theme(style="whitegrid", palette="muted", font_scale=1.2)
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import pandas as pd
+import seaborn as sns
+
+from config import settings
+from src.models.base_model import BaseYieldModel
+from src.preprocessing.pipeline import load_raw_inputs_or_demo
+
+sns.set_theme(style="whitegrid", palette="muted", font_scale=1.05)
 Path("reports/figures").mkdir(parents=True, exist_ok=True)
+Path("reports").mkdir(parents=True, exist_ok=True)
 
-# %% [markdown]
-# ## 1. Dataset Summary Table (for paper)
+# %%
+# Dataset summary table aligned to available data (no fabricated counts)
+weather_df, soil_df, crop_df = load_raw_inputs_or_demo()
 
-# %% [code]
-# TODO: fill with actual dataset statistics
-dataset_summary = pd.DataFrame({
-    "Data Source":     ["Weather Stations (NOAA)", "Soil Sensors", "Farm Records (USDA NASS)"],
-    "Records":         ["TODO", "TODO", "TODO"],   # e.g., "1,250,000"
-    "Date Range":      ["2010–2023", "2010–2023", "2010–2023"],
-    "Geographic Scope":["Minnesota, Iowa, Illinois", "TODO", "TODO"],
-    "Features":        ["TODO", "TODO", "TODO"],
-})
-print(dataset_summary.to_markdown(index=False))
+weather_ts = pd.to_datetime(weather_df.get("timestamp"), errors="coerce") if "timestamp" in weather_df.columns else pd.Series(dtype="datetime64[ns]")
+soil_ts = pd.to_datetime(soil_df.get("timestamp"), errors="coerce") if "timestamp" in soil_df.columns else pd.Series(dtype="datetime64[ns]")
+
+dataset_summary = pd.DataFrame(
+    [
+        {
+            "data_source": "Weather",
+            "rows": len(weather_df),
+            "features": weather_df.shape[1],
+            "year_min": int(weather_ts.min().year) if len(weather_ts.dropna()) else pd.NA,
+            "year_max": int(weather_ts.max().year) if len(weather_ts.dropna()) else pd.NA,
+            "states_present": pd.NA,
+        },
+        {
+            "data_source": "Soil",
+            "rows": len(soil_df),
+            "features": soil_df.shape[1],
+            "year_min": int(soil_ts.min().year) if len(soil_ts.dropna()) else pd.NA,
+            "year_max": int(soil_ts.max().year) if len(soil_ts.dropna()) else pd.NA,
+            "states_present": pd.NA,
+        },
+        {
+            "data_source": "Crop",
+            "rows": len(crop_df),
+            "features": crop_df.shape[1],
+            "year_min": pd.to_numeric(crop_df.get("growing_season"), errors="coerce").min(),
+            "year_max": pd.to_numeric(crop_df.get("growing_season"), errors="coerce").max(),
+            "states_present": ", ".join(sorted(map(str, crop_df.get("state_code", pd.Series(dtype=object)).dropna().unique())))
+            if "state_code" in crop_df.columns
+            else pd.NA,
+        },
+    ]
+)
+
+print("Dataset summary table:")
+print(dataset_summary.to_string(index=False))
 dataset_summary.to_csv("reports/dataset_summary.csv", index=False)
 
-# %% [markdown]
-# ## 2. Final Model Comparison Table
+# %%
+# Load model evaluation outputs
+comparison_path = Path("reports/model_comparison.csv")
+cv_path = Path("reports/cross_validation_results.csv")
 
-# %% [code]
-comparison_df = pd.read_csv("reports/model_comparison.csv")
-display(comparison_df)
+if not comparison_path.exists():
+    raise FileNotFoundError("Missing reports/model_comparison.csv. Run Notebook 03 first.")
 
-# Baseline MAE to compute percentage improvement
-# TODO: replace with actual baseline value from prior literature or naive model
-BASELINE_MAE = None   # e.g., 1200.0
+comparison_df = pd.read_csv(comparison_path)
+cv_df = pd.read_csv(cv_path) if cv_path.exists() else pd.DataFrame()
 
-if BASELINE_MAE and "mae" in comparison_df.columns:
-    best_mae = comparison_df["mae"].min()
-    improvement = (BASELINE_MAE - best_mae) / BASELINE_MAE * 100
-    print(f"\nBaseline MAE:   {BASELINE_MAE:.1f} kg/ha")
-    print(f"Best model MAE: {best_mae:.1f} kg/ha")
-    print(f"Improvement:    {improvement:.1f}%")
+print("\nModel comparison:")
+print(comparison_df.to_string(index=False))
 
-# %% [code]
-# ---- Figure: RMSE comparison bar chart ------------------------- #
+if not cv_df.empty:
+    print("\nCross-validation summary:")
+    print(cv_df.to_string(index=False))
+
+# Compute run-specific improvement relative to OLS baseline (no hardcoded final claim)
+ols_row = comparison_df.loc[comparison_df["model"] == "OLS Linear Regression"]
+best_row = comparison_df.iloc[0]
+if not ols_row.empty:
+    ols_mae = float(ols_row["mae"].iloc[0])
+    best_mae = float(best_row["mae"])
+    improvement_pct = ((ols_mae - best_mae) / ols_mae * 100) if ols_mae else 0.0
+else:
+    improvement_pct = pd.NA
+
+paper_summary = pd.DataFrame(
+    [
+        {
+            "best_model": best_row["model"],
+            "best_mae": best_row["mae"],
+            "best_rmse": best_row["rmse"],
+            "best_r2": best_row["r2"],
+            "improvement_vs_ols_mae_pct": improvement_pct,
+            "note": "Run-specific estimate; final manuscript numbers should be populated from controlled final run.",
+        }
+    ]
+)
+paper_summary.to_csv("reports/results_summary_for_paper.csv", index=False)
+print("\nResults summary for paper:")
+print(paper_summary.to_string(index=False))
+
+# %%
+# Figure: RMSE comparison
 fig, ax = plt.subplots(figsize=(10, 5))
-colors = sns.color_palette("muted", len(comparison_df))
-bars = ax.bar(comparison_df["model"], comparison_df["rmse"], color=colors)
-ax.set_title("Root Mean Squared Error by Model (Test Set)")
+sns.barplot(data=comparison_df, x="model", y="rmse", ax=ax)
+ax.set_title("RMSE by Model (Test Set)")
 ax.set_ylabel("RMSE (kg/ha)")
 ax.set_xlabel("")
-ax.tick_params(axis="x", rotation=30)
-ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:,.0f}"))
+ax.tick_params(axis="x", rotation=25)
 plt.tight_layout()
-plt.savefig("reports/figures/05_rmse_comparison.png", dpi=200)
-plt.show()
+plt.savefig("reports/figures/05_rmse_comparison.png", dpi=200, bbox_inches="tight")
+plt.close()
 
-# %% [markdown]
-# ## 3. Scenario Analysis — Rainfed vs. Irrigated
+# %%
+# Scenario analysis: rainfed vs irrigated by crop type
+if {"irrigation_method", "yield_kg_per_ha", "crop_type"}.issubset(crop_df.columns):
+    scenario_df = crop_df.copy()
+    scenario_df["irrigated"] = scenario_df["irrigation_method"].astype(str).str.lower().ne("rainfed")
+    scenario_df["irrigated"] = scenario_df["irrigated"].map({False: "Rainfed", True: "Irrigated"})
 
-# %% [code]
-crop_df = pd.read_csv("data/raw/crop_performance/crop_records_consolidated.csv")
-
-if "irrigation_method" in crop_df.columns and "yield_kg_per_ha" in crop_df.columns:
-    crop_df["irrigated"] = crop_df["irrigation_method"].str.lower().ne("rainfed").astype(int)
-
-    scenario_stats = (
-        crop_df.groupby(["crop_type", "irrigated"])["yield_kg_per_ha"]
-        .agg(["mean", "std", "count"])
-        .reset_index()
+    stats = scenario_df.groupby(["crop_type", "irrigated"], as_index=False).agg(
+        mean_yield=("yield_kg_per_ha", "mean"),
+        std_yield=("yield_kg_per_ha", "std"),
+        n=("yield_kg_per_ha", "count"),
     )
-    scenario_stats.columns = ["crop_type", "irrigated", "mean_yield", "std_yield", "n"]
-    scenario_stats["irrigated"] = scenario_stats["irrigated"].map({0: "Rainfed", 1: "Irrigated"})
-    display(scenario_stats)
+    print("\nScenario summary:")
+    print(stats.to_string(index=False))
 
-    fig, ax = plt.subplots(figsize=(12, 6))
-    sns.barplot(
-        data=scenario_stats,
-        x="crop_type", y="mean_yield", hue="irrigated",
-        ax=ax, capsize=0.1,
-    )
-    ax.set_title("Mean Yield by Crop Type and Irrigation Strategy")
-    ax.set_ylabel("Mean Yield (kg/ha)")
+    fig, ax = plt.subplots(figsize=(11, 5.5))
+    sns.barplot(data=stats, x="crop_type", y="mean_yield", hue="irrigated", ax=ax)
+    ax.set_title("Mean Yield by Crop Type and Irrigation")
     ax.set_xlabel("Crop Type")
+    ax.set_ylabel("Mean Yield (kg/ha)")
     plt.tight_layout()
-    plt.savefig("reports/figures/05_yield_by_scenario.png", dpi=200)
-    plt.show()
-
-# %% [markdown]
-# ## 4. Feature Importance — XGBoost (publication figure)
-
-# %% [code]
-import joblib
-from pathlib import Path
-
-xgb_path = next(Path("models/artifacts").glob("*XGBoost*.pkl"), None)
-if xgb_path:
-    model = joblib.load(xgb_path)
-    X_test = pd.read_csv("data/processed/X_test.csv")
-    if hasattr(model, "feature_importances"):
-        importances = model.feature_importances(X_test.columns.tolist())
-        top15 = importances.nlargest(15).sort_values()
-
-        fig, ax = plt.subplots(figsize=(8, 7))
-        top15.plot.barh(ax=ax, color="steelblue")
-        ax.set_title("Top 15 Feature Importances — XGBoost")
-        ax.set_xlabel("Importance Score")
-        plt.tight_layout()
-        plt.savefig("reports/figures/05_xgboost_feature_importance.png", dpi=200)
-        plt.show()
+    plt.savefig("reports/figures/05_yield_by_scenario.png", dpi=200, bbox_inches="tight")
+    plt.close()
 else:
-    print("XGBoost model artifact not found. Run notebook 03 first.")
+    print("Scenario analysis skipped: required crop columns are missing.")
 
-# %% [markdown]
-# ## 5. Predicted vs. Actual (scatter, publication figure)
+# %%
+# Feature importance and predicted-vs-actual for XGBoost artifact
+xgb_artifact = Path(settings.MODEL_ARTIFACTS_DIR) / "xgboost.pkl"
+X_test_path = Path(settings.PROCESSED_DATA_DIR) / "X_test.csv"
+y_test_path = Path(settings.PROCESSED_DATA_DIR) / "y_test.csv"
 
-# %% [code]
-if xgb_path:
-    y_test = pd.read_csv("data/processed/y_test.csv").squeeze()
-    X_test = pd.read_csv("data/processed/X_test.csv")
-    y_pred = model.predict(X_test)
+if xgb_artifact.exists() and X_test_path.exists() and y_test_path.exists():
+    xgb_model = BaseYieldModel.load(xgb_artifact)
+    X_test = pd.read_csv(X_test_path)
+    y_test = pd.read_csv(y_test_path).iloc[:, 0]
 
+    if hasattr(xgb_model, "feature_importances"):
+        imp_dict = xgb_model.feature_importances(X_test.columns.tolist())
+        imp = pd.Series(imp_dict).sort_values(ascending=False).head(15).sort_values()
+
+        fig, ax = plt.subplots(figsize=(8, 6.5))
+        imp.plot(kind="barh", ax=ax, color="steelblue")
+        ax.set_title("Top 15 Feature Importances — XGBoost")
+        ax.set_xlabel("Importance")
+        plt.tight_layout()
+        plt.savefig("reports/figures/05_xgboost_feature_importance.png", dpi=200, bbox_inches="tight")
+        plt.close()
+
+    y_pred = xgb_model.predict(X_test)
     fig, ax = plt.subplots(figsize=(7, 7))
-    ax.scatter(y_test, y_pred, alpha=0.4, s=15, label="Predictions")
-    mn, mx = min(y_test.min(), y_pred.min()), max(y_test.max(), y_pred.max())
-    ax.plot([mn, mx], [mn, mx], "r--", lw=1.5, label="Perfect fit")
+    ax.scatter(y_test, y_pred, alpha=0.45, s=16)
+    mn, mx = min(float(y_test.min()), float(y_pred.min())), max(float(y_test.max()), float(y_pred.max()))
+    ax.plot([mn, mx], [mn, mx], "r--", lw=1.5)
+    ax.set_title("Predicted vs Actual — XGBoost")
     ax.set_xlabel("Actual Yield (kg/ha)")
     ax.set_ylabel("Predicted Yield (kg/ha)")
-    ax.set_title("Predicted vs. Actual — XGBoost")
-    ax.legend()
     plt.tight_layout()
-    plt.savefig("reports/figures/05_predicted_vs_actual.png", dpi=200)
-    plt.show()
+    plt.savefig("reports/figures/05_predicted_vs_actual.png", dpi=200, bbox_inches="tight")
+    plt.close()
+else:
+    print("XGBoost analysis skipped: required artifact or processed files missing. Run Notebook 03 first.")
 
-# %% [code]
-print("\n=== All results figures saved to reports/figures/ ===")
+# %% [markdown]
+# ## Notes for Manuscript Alignment
+# - The README claim (e.g., 25% improvement) should be validated against a final controlled run, not assumed from demo/fallback outputs.
+# - Any manuscript table values not produced by these artifacts must be marked as "to be populated from actual run/report".

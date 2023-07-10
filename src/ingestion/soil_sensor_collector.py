@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pandas as pd
 
 from config import logger
@@ -105,7 +106,7 @@ class SoilSensorCSVCollector:
     @staticmethod
     def _cast_types(df: pd.DataFrame) -> pd.DataFrame:
         if "timestamp" in df.columns:
-            df["timestamp"] = pd.to_datetime(df["timestamp"], infer_datetime_format=True)
+            df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
         numeric_cols = [
             "depth_cm", "moisture_pct", "temperature_c", "ph",
             "nitrogen_ppm", "phosphorus_ppm", "potassium_ppm", "organic_matter_pct",
@@ -162,12 +163,53 @@ class SoilSensorAPICollector:
 
         Returns a DataFrame matching the project soil schema.
         """
-        # TODO: implement HTTP request, pagination, and response parsing
-        raise NotImplementedError(
-            "Fill in the API endpoint and response mapping for your sensor network."
-        )
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        all_rows: list[dict[str, Any]] = []
+
+        with httpx.Client(timeout=30) as client:
+            for field_id in field_ids:
+                params: dict[str, Any] = {"field_id": field_id, "since": since}
+                if until:
+                    params["until"] = until
+                resp = client.get(f"{self.base_url}/readings", params=params, headers=headers)
+                resp.raise_for_status()
+                payload = resp.json()
+                rows = payload.get("results", payload if isinstance(payload, list) else [])
+                all_rows.extend(rows)
+
+        if not all_rows:
+            return pd.DataFrame(columns=REQUIRED_COLUMNS)
+
+        return self._parse_response(all_rows)
 
     def _parse_response(self, raw: list[dict[str, Any]]) -> pd.DataFrame:
         """Map raw API response fields to project schema."""
-        # TODO: implement field mapping
-        raise NotImplementedError
+        df = pd.DataFrame(raw)
+        if df.empty:
+            return df
+
+        df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+        df = df.rename(columns={k: v for k, v in COLUMN_ALIASES.items() if k in df.columns})
+
+        if "timestamp" in df.columns:
+            df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+
+        for col in [
+            "depth_cm",
+            "moisture_pct",
+            "temperature_c",
+            "ph",
+            "nitrogen_ppm",
+            "phosphorus_ppm",
+            "potassium_ppm",
+            "organic_matter_pct",
+        ]:
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        for required in REQUIRED_COLUMNS:
+            if required not in df.columns:
+                df[required] = pd.NA
+
+        ordered_cols = list(dict.fromkeys(REQUIRED_COLUMNS + [c for c in df.columns if c not in REQUIRED_COLUMNS]))
+        return df[ordered_cols]

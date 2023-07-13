@@ -118,11 +118,13 @@ def run_crop_ingestion(
 
     df_usda = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
-    if local_csv_dir:
+    if local_csv_dir and Path(local_csv_dir).exists():
         local_collector = FarmRecordCSVCollector()
         df_local = local_collector.load(local_csv_dir)
         df = pd.concat([df_usda, df_local], ignore_index=True)
     else:
+        if local_csv_dir:
+            logger.warning(f"Local crop CSV directory not found: {local_csv_dir}; using USDA/demo data only.")
         df = df_usda
 
     out = output_path or RAW_CROP_DIR / "crop_records_consolidated.csv"

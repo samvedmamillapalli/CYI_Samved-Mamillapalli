@@ -76,6 +76,8 @@ class DataCleaner:
         original_len = len(df)
         df = df.dropna(how="all")
         df = df.drop_duplicates()
+        min_non_null = int(np.ceil(df.shape[1] * 0.5))
+        df = df.dropna(axis=0, thresh=min_non_null)
         logger.debug(f"{tag}Dropped {original_len - len(df)} empty/duplicate rows")
 
         df = self._clip_bounds(df, tag)

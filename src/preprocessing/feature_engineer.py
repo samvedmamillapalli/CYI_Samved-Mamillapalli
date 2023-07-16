@@ -187,16 +187,124 @@ def build_features(
     crop_df: pd.DataFrame,
 ) -> pd.DataFrame:
     """
-    Join all three source DataFrames and engineer the full feature set.
+    Join all three source DataFrames and engineer field-season level features.
 
-    TODO: Implement the join keys (field_id, timestamp/season) and
-          call each feature function above in sequence.
+    Join strategy (2023 research-faithful pragmatic default):
+      1) Build daily records per field from weather and soil on (field_id, date)
+      2) Derive growing season as year(date)
+      3) Aggregate daily measurements to field-season features
+      4) Join with crop outcomes on (field_id, growing_season)
     """
-    # TODO: merge weather_df + soil_df on field_id + date
-    # TODO: merge result with crop_df on field_id + growing_season
-    # TODO: call compute_gdd, add_rolling_weather_features, compute_soil_moisture_index
-    # TODO: call add_lag_features for key weather and soil columns
-    # TODO: call flag_irrigation, compute_fertilizer_efficiency
-    raise NotImplementedError(
-        "Implement build_features() once data join keys are confirmed."
+    weather = weather_df.copy()
+    soil = soil_df.copy()
+    crop = crop_df.copy()
+
+    if weather.empty or crop.empty:
+        logger.warning("Weather or crop dataframe is empty; returning crop dataframe only.")
+        return crop
+
+    if "field_id" not in weather.columns and "station_id" in weather.columns:
+        weather["field_id"] = weather["station_id"]
+    if "field_id" not in soil.columns and "sensor_id" in soil.columns:
+        soil["field_id"] = soil["sensor_id"]
+
+    weather["timestamp"] = pd.to_datetime(weather["timestamp"], errors="coerce")
+    weather = weather.dropna(subset=["timestamp", "field_id"]).copy()
+    weather["date"] = weather["timestamp"].dt.floor("D")
+
+    if "timestamp" in soil.columns:
+        soil["timestamp"] = pd.to_datetime(soil["timestamp"], errors="coerce")
+        soil = soil.dropna(subset=["timestamp", "field_id"]).copy()
+        soil["date"] = soil["timestamp"].dt.floor("D")
+    else:
+        soil = pd.DataFrame(columns=["field_id", "date"])
+
+    # Ensure GDD inputs exist.
+    if "temperature_c_max" not in weather.columns:
+        weather["temperature_c_max"] = weather.get("temperature_c", np.nan)
+    if "temperature_c_min" not in weather.columns:
+        weather["temperature_c_min"] = weather.get("temperature_c", np.nan)
+
+    weather["gdd"] = compute_gdd(weather)
+    weather = weather.sort_values(["field_id", "timestamp"]).reset_index(drop=True)
+    weather = add_rolling_weather_features(weather)
+
+    weather_daily = (
+        weather.groupby(["field_id", "date"], as_index=False)
+        .agg(
+            temperature_c=("temperature_c", "mean"),
+            humidity_pct=("humidity_pct", "mean"),
+            precipitation_mm=("precipitation_mm", "sum"),
+            wind_speed_ms=("wind_speed_ms", "mean"),
+            solar_radiation_wm2=("solar_radiation_wm2", "mean"),
+            temperature_c_max=("temperature_c_max", "max"),
+            temperature_c_min=("temperature_c_min", "min"),
+            gdd=("gdd", "sum"),
+        )
     )
+
+    if not soil.empty:
+        soil_daily = (
+            soil.groupby(["field_id", "date"], as_index=False)
+            .agg(
+                moisture_pct=("moisture_pct", "mean"),
+                ph=("ph", "mean"),
+                nitrogen_ppm=("nitrogen_ppm", "mean"),
+                phosphorus_ppm=("phosphorus_ppm", "mean"),
+                potassium_ppm=("potassium_ppm", "mean"),
+                organic_matter_pct=("organic_matter_pct", "mean"),
+            )
+        )
+        soil_daily["soil_moisture_index"] = compute_soil_moisture_index(soil_daily)
+    else:
+        soil_daily = pd.DataFrame(columns=["field_id", "date", "soil_moisture_index"])
+
+    daily = weather_daily.merge(soil_daily, on=["field_id", "date"], how="left")
+    daily["growing_season"] = pd.to_datetime(daily["date"]).dt.year
+    daily = daily.sort_values(["field_id", "date"]).reset_index(drop=True)
+
+    daily["cumulative_gdd"] = compute_cumulative_gdd(daily, gdd_col="gdd", group_col="field_id")
+    daily = add_lag_features(
+        daily,
+        cols=["temperature_c", "precipitation_mm", "moisture_pct", "soil_moisture_index"],
+        lags=[1, 7, 30],
+        group_col="field_id",
+    )
+
+    season_features = (
+        daily.groupby(["field_id", "growing_season"], as_index=False)
+        .agg(
+            temperature_c=("temperature_c", "mean"),
+            humidity_pct=("humidity_pct", "mean"),
+            precipitation_mm=("precipitation_mm", "sum"),
+            wind_speed_ms=("wind_speed_ms", "mean"),
+            solar_radiation_wm2=("solar_radiation_wm2", "mean"),
+            moisture_pct=("moisture_pct", "mean"),
+            ph=("ph", "mean"),
+            nitrogen_ppm=("nitrogen_ppm", "mean"),
+            phosphorus_ppm=("phosphorus_ppm", "mean"),
+            potassium_ppm=("potassium_ppm", "mean"),
+            organic_matter_pct=("organic_matter_pct", "mean"),
+            soil_moisture_index=("soil_moisture_index", "mean"),
+            gdd=("gdd", "sum"),
+            cumulative_gdd=("cumulative_gdd", "max"),
+            temperature_c_lag1=("temperature_c_lag1", "mean"),
+            precipitation_mm_lag7=("precipitation_mm_lag7", "mean"),
+            soil_moisture_index_lag30=("soil_moisture_index_lag30", "mean"),
+        )
+    )
+
+    crop["growing_season"] = pd.to_numeric(crop.get("growing_season"), errors="coerce")
+    crop = crop.dropna(subset=["field_id", "growing_season"]).copy()
+    crop["growing_season"] = crop["growing_season"].astype(int)
+
+    if "irrigation_method" in crop.columns:
+        crop["is_irrigated"] = flag_irrigation(crop)
+    if all(c in crop.columns for c in ("yield_kg_per_ha", "fertilizer_kg_per_ha")):
+        crop["fertilizer_efficiency"] = compute_fertilizer_efficiency(crop)
+
+    merged = crop.merge(season_features, on=["field_id", "growing_season"], how="left")
+    merged = merged.drop_duplicates(subset=["field_id", "crop_type", "growing_season"]) 
+
+    logger.info(f"Feature build complete | rows={len(merged)} | columns={len(merged.columns)}")
+    return merged

@@ -102,7 +102,7 @@ class FeatureNormalizer:
         if cat_cols:
             transformers.append((
                 "cat",
-                OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                OneHotEncoder(handle_unknown="ignore", sparse=False),
                 cat_cols,
             ))
 

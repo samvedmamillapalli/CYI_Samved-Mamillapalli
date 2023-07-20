@@ -76,6 +76,8 @@ class XGBoostYieldModel(BaseYieldModel):
             )
         else:
             logger.info(f"Training {self.name} without validation set")
+            # Ensure plain fit/cross-validation works without requiring eval_set.
+            self.model.set_params(early_stopping_rounds=None)
             self.model.fit(X_train, y_train)
 
         self._is_fitted = True

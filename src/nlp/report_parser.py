@@ -54,16 +54,17 @@ class PlainTextReportParser:
     def parse_file(self, path: str | Path) -> list[ReportChunk]:
         path = Path(path)
         text = path.read_text(encoding="utf-8", errors="replace")
-        metadata = self._extract_metadata(text, str(path.stem))
-        chunks = self._split_text(text)
-        doc_id = path.stem
+        result = self.parse_text(text=text, doc_id=path.stem)
+        logger.info(f"Parsed '{path.name}' → {len(result)} chunks")
+        return result
 
-        result = [
+    def parse_text(self, text: str, doc_id: str) -> list[ReportChunk]:
+        metadata = self._extract_metadata(text, doc_id)
+        chunks = self._split_text(text)
+        return [
             ReportChunk(doc_id=doc_id, chunk_id=i, text=chunk, metadata=metadata)
             for i, chunk in enumerate(chunks)
         ]
-        logger.info(f"Parsed '{path.name}' → {len(result)} chunks")
-        return result
 
     def parse_directory(self, directory: str | Path) -> list[ReportChunk]:
         directory = Path(directory)
@@ -141,8 +142,9 @@ class PDFReportParser:
         full_text = "\n".join(page.get_text() for page in doc)
         doc.close()
 
-        # Reuse plain-text chunking
-        return self._text_parser.parse_file.__func__(self._text_parser, path)
+        chunks = self._text_parser.parse_text(full_text, path.stem)
+        logger.info(f"Parsed '{path.name}' → {len(chunks)} chunks")
+        return chunks
 
     def parse_directory(self, directory: str | Path) -> list[ReportChunk]:
         directory = Path(directory)

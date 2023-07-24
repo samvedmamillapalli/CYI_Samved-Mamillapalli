@@ -14,10 +14,13 @@ Model default: "sentence-transformers/all-MiniLM-L6-v2"
 from __future__ import annotations
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
+from sklearn.feature_extraction.text import HashingVectorizer
 
 from config import logger, settings
 from src.nlp.report_parser import ReportChunk
+
+# Kept for test patching; imported lazily in __init__.
+SentenceTransformer = None
 
 
 class EmbeddingGenerator:
@@ -40,11 +43,32 @@ class EmbeddingGenerator:
         self.model_name = model_name or settings.EMBEDDING_MODEL_NAME
         self.batch_size = batch_size
         self.show_progress = show_progress
+        self._fallback = False
+        self._fallback_vectorizer: HashingVectorizer | None = None
 
-        logger.info(f"Loading embedding model: {self.model_name}")
-        self._model = SentenceTransformer(self.model_name)
-        self.embedding_dim: int = self._model.get_sentence_embedding_dimension()
-        logger.info(f"Embedding dimension: {self.embedding_dim}")
+        try:
+            logger.info(f"Loading embedding model: {self.model_name}")
+            global SentenceTransformer
+            if SentenceTransformer is None:
+                from sentence_transformers import SentenceTransformer as _SentenceTransformer
+                SentenceTransformer = _SentenceTransformer
+            self._model = SentenceTransformer(self.model_name)
+            self.embedding_dim: int = self._model.get_sentence_embedding_dimension()
+            logger.info(f"Embedding dimension: {self.embedding_dim}")
+        except Exception as exc:
+            if not settings.DEMO_MODE:
+                raise
+            logger.warning(
+                f"Embedding model load failed ({exc}); using HashingVectorizer fallback embeddings."
+            )
+            self._fallback = True
+            self.embedding_dim = 384
+            self._fallback_vectorizer = HashingVectorizer(
+                n_features=self.embedding_dim,
+                alternate_sign=False,
+                norm="l2",
+            )
+            self._model = None
 
     def embed_chunks(self, chunks: list[ReportChunk]) -> np.ndarray:
         """
@@ -56,6 +80,11 @@ class EmbeddingGenerator:
         """
         texts = [chunk.text for chunk in chunks]
         logger.info(f"Embedding {len(texts)} chunks (batch_size={self.batch_size})")
+
+        if self._fallback and self._fallback_vectorizer is not None:
+            embeddings = self._fallback_vectorizer.transform(texts).astype(np.float32).toarray()
+            return embeddings
+
         embeddings = self._model.encode(
             texts,
             batch_size=self.batch_size,
@@ -73,6 +102,9 @@ class EmbeddingGenerator:
         -------
         np.ndarray of shape (1, embedding_dim), dtype float32
         """
+        if self._fallback and self._fallback_vectorizer is not None:
+            return self._fallback_vectorizer.transform([query]).astype(np.float32).toarray()
+
         vec = self._model.encode(
             [query],
             normalize_embeddings=True,

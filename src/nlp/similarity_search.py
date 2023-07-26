@@ -61,6 +61,9 @@ class FAISSIndexBuilder:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
 
+        if self._index is None:
+            raise RuntimeError("Cannot save FAISS index before build().")
+
         index_path = directory / "faiss_index.bin"
         meta_path  = directory / "faiss_index.meta.json"
 
@@ -130,6 +133,7 @@ class SimilaritySearcher:
         List of dicts with keys: score, doc_id, chunk_id, text, + metadata fields
         Sorted by score descending (higher = more similar).
         """
+        top_k = max(1, min(top_k, self._index.ntotal if self._index.ntotal > 0 else 1))
         query_vec = self._embedder.embed_query(query)
         scores, indices = self._index.search(query_vec, top_k)
 
@@ -164,6 +168,21 @@ def build_index(
 
     parser   = PlainTextReportParser(chunk_size=800, chunk_overlap=150)
     chunks   = parser.parse_directory(report_dir)
+
+    if not chunks:
+        logger.warning(
+            f"No reports found in {report_dir}; falling back to docs/ and reports/paper for demo index."
+        )
+        fallback_chunks: list[ReportChunk] = []
+        for fallback_dir in (Path("docs"), Path("reports/paper")):
+            if fallback_dir.exists():
+                fallback_chunks.extend(parser.parse_directory(fallback_dir))
+        chunks = fallback_chunks
+
+    if not chunks:
+        raise RuntimeError(
+            "No text reports found to index. Add .txt/.md reports to data/external/research_reports."
+        )
 
     embedder = EmbeddingGenerator()
     builder  = FAISSIndexBuilder(embedding_generator=embedder)

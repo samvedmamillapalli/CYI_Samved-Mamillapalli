@@ -12,6 +12,7 @@ GET  /data/summary  — high-level dataset statistics
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Query, HTTPException
 from pydantic import BaseModel
@@ -20,6 +21,18 @@ from config import logger
 from src.integration.database import get_session, WeatherRecord, SoilReading, CropRecord
 
 router = APIRouter()
+
+
+def _serialize_row(row: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in row.__dict__.items():
+        if key.startswith("_"):
+            continue
+        if isinstance(value, datetime):
+            out[key] = value.isoformat() + "Z"
+        else:
+            out[key] = value
+    return out
 
 
 # ---- Response schemas --------------------------------------------- #
@@ -52,6 +65,8 @@ def get_data_summary():
 @router.get("/weather")
 def get_weather(
     station_id: str | None = Query(default=None),
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=10_000),
     offset: int = Query(default=0, ge=0),
 ):
@@ -63,6 +78,10 @@ def get_weather(
         q = session.query(WeatherRecord)
         if station_id:
             q = q.filter(WeatherRecord.station_id == station_id)
+        if start_date:
+            q = q.filter(WeatherRecord.timestamp >= datetime.fromisoformat(start_date))
+        if end_date:
+            q = q.filter(WeatherRecord.timestamp <= datetime.fromisoformat(end_date))
         total = q.count()
         records = q.order_by(WeatherRecord.timestamp.desc()).offset(offset).limit(limit).all()
 
@@ -70,13 +89,14 @@ def get_weather(
         "total": total,
         "limit": limit,
         "offset": offset,
-        "data": [r.__dict__ for r in records],
+        "data": [_serialize_row(r) for r in records],
     }
 
 
 @router.get("/soil")
 def get_soil(
     field_id: str | None = Query(default=None),
+    sensor_id: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=10_000),
     offset: int = Query(default=0, ge=0),
 ):
@@ -85,6 +105,8 @@ def get_soil(
         q = session.query(SoilReading)
         if field_id:
             q = q.filter(SoilReading.field_id == field_id)
+        if sensor_id:
+            q = q.filter(SoilReading.sensor_id == sensor_id)
         total = q.count()
         records = q.order_by(SoilReading.timestamp.desc()).offset(offset).limit(limit).all()
 
@@ -92,16 +114,15 @@ def get_soil(
         "total": total,
         "limit": limit,
         "offset": offset,
-        "data": [r.__dict__ for r in records],
+        "data": [_serialize_row(r) for r in records],
     }
 
 
 @router.get("/crops")
 def get_crops(
     crop_type: str | None = Query(default=None),
+    season: int | None = Query(default=None),
     state_code: str | None = Query(default=None),
-    season_start: int | None = Query(default=None),
-    season_end: int | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=10_000),
     offset: int = Query(default=0, ge=0),
 ):
@@ -115,10 +136,8 @@ def get_crops(
             q = q.filter(CropRecord.crop_type == crop_type.upper())
         if state_code:
             q = q.filter(CropRecord.state_code == state_code)
-        if season_start:
-            q = q.filter(CropRecord.growing_season >= season_start)
-        if season_end:
-            q = q.filter(CropRecord.growing_season <= season_end)
+        if season:
+            q = q.filter(CropRecord.growing_season == season)
         total = q.count()
         records = q.order_by(CropRecord.growing_season.desc()).offset(offset).limit(limit).all()
 
@@ -126,5 +145,5 @@ def get_crops(
         "total": total,
         "limit": limit,
         "offset": offset,
-        "data": [r.__dict__ for r in records],
+        "data": [_serialize_row(r) for r in records],
     }

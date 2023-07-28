@@ -93,8 +93,15 @@ def predict_yield(request: YieldPredictionRequest):
     normalizer = _load_normalizer()
 
     # Build input DataFrame matching training feature schema
-    row = request.model_dump()
-    df  = pd.DataFrame([row])
+    row = request.dict()
+    df = pd.DataFrame([row])
+
+    for col in getattr(normalizer, "numeric_features", []):
+        if col not in df.columns:
+            df[col] = 0.0
+    for col in getattr(normalizer, "categorical_features", []):
+        if col not in df.columns:
+            df[col] = "unknown"
 
     try:
         X = normalizer.transform(df)
@@ -105,7 +112,7 @@ def predict_yield(request: YieldPredictionRequest):
 
     return YieldPredictionResponse(
         predicted_yield_kg_per_ha=round(float(prediction), 2),
-        model_used=model.name,
+        model_used=getattr(model, "name", model.__class__.__name__),
         confidence_note=(
             "Point estimate only. See reports/model_comparison.csv "
             "for full evaluation metrics."

@@ -15,9 +15,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from config import logger, settings
+from config import logger
 from src.nlp.similarity_search import SimilaritySearcher
-from src.nlp.embeddings import EmbeddingGenerator
 
 router = APIRouter()
 

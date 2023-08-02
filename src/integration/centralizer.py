@@ -8,6 +8,7 @@ into the centralized database, de-duplicating on natural keys.
 from __future__ import annotations
 
 import pandas as pd
+from sqlalchemy import Date, DateTime
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -21,7 +22,13 @@ from src.integration.database import (
 IS_POSTGRES = settings.DATABASE_URL.startswith("postgresql")
 _insert = pg_insert if IS_POSTGRES else sqlite_insert
 
-CHUNK_SIZE = 5_000   # rows per bulk insert batch
+CHUNK_SIZE = 5_000 if IS_POSTGRES else 1_000   # sqlite has lower bind parameter limits
+
+_CONFLICT_COLUMNS = {
+    WeatherRecord.__tablename__: ["station_id", "timestamp"],
+    SoilReading.__tablename__: ["sensor_id", "field_id", "timestamp"],
+    CropRecord.__tablename__: ["field_id", "crop_type", "growing_season"],
+}
 
 
 def _bulk_insert(table_cls, records: list[dict]) -> int:
@@ -32,14 +39,41 @@ def _bulk_insert(table_cls, records: list[dict]) -> int:
     if not records:
         return 0
 
+    table_columns = {c.name: c for c in table_cls.__table__.columns if c.name != "id"}
+    allowed_columns = set(table_columns)
+
+    sanitized_records: list[dict] = []
+    for row in records:
+        filtered = {k: v for k, v in row.items() if k in allowed_columns}
+        for col_name, value in list(filtered.items()):
+            if value is None:
+                continue
+
+            col_type = table_columns[col_name].type
+            if isinstance(col_type, Date) and not isinstance(col_type, DateTime):
+                parsed = pd.to_datetime(value, errors="coerce")
+                filtered[col_name] = None if pd.isna(parsed) else parsed.date()
+            elif isinstance(col_type, DateTime):
+                parsed = pd.to_datetime(value, errors="coerce")
+                filtered[col_name] = None if pd.isna(parsed) else parsed.to_pydatetime()
+
+        sanitized_records.append(filtered)
+
+    records = sanitized_records
+
     inserted = 0
+    conflict_cols = _CONFLICT_COLUMNS.get(table_cls.__tablename__, [])
     with engine.connect() as conn:
         for i in range(0, len(records), CHUNK_SIZE):
             batch = records[i : i + CHUNK_SIZE]
+            batch = pd.DataFrame(batch).where(pd.notnull(pd.DataFrame(batch)), None).to_dict(orient="records")
             stmt = _insert(table_cls).values(batch)
 
             if IS_POSTGRES:
-                stmt = stmt.on_conflict_do_nothing()
+                if conflict_cols:
+                    stmt = stmt.on_conflict_do_nothing(index_elements=conflict_cols)
+                else:
+                    stmt = stmt.on_conflict_do_nothing()
             else:
                 stmt = stmt.prefix_with("OR IGNORE")
 

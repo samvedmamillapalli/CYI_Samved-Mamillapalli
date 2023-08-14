@@ -1,0 +1,244 @@
+{
+  "weather": {
+    "station_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "field_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "timestamp": {
+      "dtype": "datetime",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "temperature_c": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": -60.0,
+      "max_value": 60.0
+    },
+    "temperature_c_max": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": -60.0,
+      "max_value": 65.0
+    },
+    "temperature_c_min": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": -65.0,
+      "max_value": 55.0
+    },
+    "humidity_pct": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 100.0
+    },
+    "precipitation_mm": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 2000.0
+    },
+    "wind_speed_ms": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 120.0
+    },
+    "solar_radiation_wm2": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 1500.0
+    },
+    "source": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    }
+  },
+  "soil": {
+    "sensor_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "field_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "timestamp": {
+      "dtype": "datetime",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "depth_cm": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": 0.0,
+      "max_value": 300.0
+    },
+    "moisture_pct": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": 0.0,
+      "max_value": 100.0
+    },
+    "temperature_c": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": -20.0,
+      "max_value": 60.0
+    },
+    "ph": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": 0.0,
+      "max_value": 14.0
+    },
+    "nitrogen_ppm": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 5000.0
+    },
+    "phosphorus_ppm": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 5000.0
+    },
+    "potassium_ppm": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 5000.0
+    },
+    "organic_matter_pct": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 100.0
+    }
+  },
+  "crop": {
+    "field_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "crop_type": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "growing_season": {
+      "dtype": "int",
+      "nullable": false,
+      "min_value": 1980,
+      "max_value": 2035
+    },
+    "yield_kg_per_ha": {
+      "dtype": "float",
+      "nullable": false,
+      "min_value": 0.0,
+      "max_value": 30000.0
+    },
+    "irrigation_method": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    },
+    "fertilizer_kg_per_ha": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 2000.0
+    },
+    "pesticide_kg_per_ha": {
+      "dtype": "float",
+      "nullable": true,
+      "min_value": 0.0,
+      "max_value": 500.0
+    },
+    "soil_type": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    },
+    "state_code": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    },
+    "data_source": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    }
+  },
+  "research_chunk": {
+    "doc_id": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "chunk_id": {
+      "dtype": "int",
+      "nullable": false,
+      "min_value": 0,
+      "max_value": null
+    },
+    "text": {
+      "dtype": "string",
+      "nullable": false,
+      "min_value": null,
+      "max_value": null
+    },
+    "title": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    },
+    "year": {
+      "dtype": "int",
+      "nullable": true,
+      "min_value": 1980,
+      "max_value": 2035
+    },
+    "doi": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    },
+    "source_path": {
+      "dtype": "string",
+      "nullable": true,
+      "min_value": null,
+      "max_value": null
+    }
+  }
+}

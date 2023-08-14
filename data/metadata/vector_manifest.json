@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-05-09T21:58:36.521098+00:00",
+  "label": "SYNTHETIC_DEMO_VECTOR_DATA",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_dim": 384,
+  "chunk_count": 4,
+  "faiss_artifacts": {
+    "index": "data/processed/faiss_index.bin",
+    "metadata": "data/processed/faiss_index.meta.json"
+  },
+  "persistent_vector_store": {
+    "backend": "sqlite_json_fallback",
+    "table": "report_embeddings",
+    "role": "Persistent vector-table representation and queryable storage"
+  },
+  "faiss_role": "Local retrieval/index experiments and notebook workflows"
+}

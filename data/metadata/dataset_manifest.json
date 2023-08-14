@@ -1,0 +1,27 @@
+{
+  "generated_at": "2026-05-09T21:58:36.521098+00:00",
+  "label": "SYNTHETIC_DEMO_DATA",
+  "assets": [
+    {
+      "asset_name": "weather_demo_daily_2022_2023",
+      "asset_path": "data/raw/weather/weather_demo_daily_2022_2023.csv",
+      "schema": "weather",
+      "row_count": 2895,
+      "is_synthetic": true
+    },
+    {
+      "asset_name": "soil_demo_daily_2022_2023",
+      "asset_path": "data/raw/soil/soil_demo_daily_2022_2023.csv",
+      "schema": "soil",
+      "row_count": 2895,
+      "is_synthetic": true
+    },
+    {
+      "asset_name": "crop_demo_local_records_2022_2023",
+      "asset_path": "data/raw/crop_performance/crop_records_demo_consolidated.csv",
+      "schema": "crop",
+      "row_count": 10,
+      "is_synthetic": true
+    }
+  ]
+}

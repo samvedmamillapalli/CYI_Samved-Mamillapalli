@@ -1,0 +1,24 @@
+# Pipeline configuration — fill in your values before running
+# python -m src.ingestion.pipeline
+
+weather:
+  station_ids:
+    - "GHCND:USW00094728"   # replace with your target stations
+    - "GHCND:USW00014922"
+  start_date: "2010-01-01"
+  end_date:   "2023-08-31"
+
+soil:
+  source_dir: "data/raw/soil/input"
+
+crop:
+  commodities:
+    - "CORN"
+    - "SOYBEANS"
+    - "WHEAT"
+  state_fips:
+    - "27"   # Minnesota
+    - "19"   # Iowa
+    - "17"   # Illinois
+  year_range: [2010, 2023]
+  local_csv_dir: "data/raw/crop_performance/local"
